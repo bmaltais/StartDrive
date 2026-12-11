@@ -285,6 +285,23 @@ t_window_rejects_bad_input() {
   cli window --bogus; refused "unknown option"
 }
 
+# Not in demo mode, so the remotes come from `rclone config dump` (a stub on PATH: no real rclone, config or keyring is read).
+# The last remote in the dump is not a plain name, which once made every custom drive "unknown" (pipefail + a failing `&&` list).
+t_custom_drive_is_known_when_the_last_remote_has_a_dotted_name() {
+  mkdir -p "$HOME/bin"
+  cat >"$HOME/bin/rclone" <<'STUB'
+#!/usr/bin/env bash
+[[ "$1 $2" == "config dump" ]] && echo '{"MyDrive":{"type":"alias"},"server.sftp":{"type":"sftp"}}'
+exit 0
+STUB
+  chmod +x "$HOME/bin/rclone"
+  export PATH="$HOME/bin:$PATH"
+  unset STARTDRIVE_DEMO
+  cli set r-MyDrive notifications false; ok
+  eq "$OUT" "Saved." "set"
+  cli set r-server.sftp notifications false; refused "unknown drive"
+}
+
 # --- project rules (cloud_mounts in devkit.conf; the kit's own rules are tested in the kit) -------------
 # cloud_mounts DIR: run the rule against a tree; sets OUT CODE.
 cloud_mounts() {
