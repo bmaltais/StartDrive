@@ -69,7 +69,8 @@ custom_dump() {
 
 custom_remotes() {
   custom_dump | jq -r 'keys[]' | while read -r remote; do
-    [[ $remote =~ $CUSTOM_REMOTE_RE ]] && ! is_builtin_remote "$remote" && echo "$remote"
+    # An `if`, not a `&&` list: a last remote that fails the check must not make the loop (and, under pipefail, its pipe) fail.
+    if [[ $remote =~ $CUSTOM_REMOTE_RE ]] && ! is_builtin_remote "$remote"; then echo "$remote"; fi
   done
 }
 
@@ -86,7 +87,8 @@ provider_field() {
   local row remote type
   if is_custom "$1"; then
     remote="${1#"$CUSTOM_PREFIX"}"
-    custom_remotes | grep -qx "$remote" || fail "unknown drive '$1'"
+    # Not a pipe: `grep -q` stops reading at the first match and the writer can then fail under pipefail.
+    grep -qx -- "$remote" < <(custom_remotes) || fail "unknown drive '$1'"
     type="$(custom_dump | jq -r --arg r "$remote" '.[$r] // "remote"')"
     case "$2" in
       2) echo "$remote" ;;
