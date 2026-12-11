@@ -35,6 +35,8 @@ have_rclone() { return 0; }
 have_secret() { return 0; }
 config_encrypted() { return 0; }
 has_legacy_units() { return 1; }
+# The facts `state` reads (lib/system.sh); the remotes come from the functions below.
+config_facts() { echo '{"encrypted": true, "keyring": true, "remotes": {}}'; }
 list_remotes() { printf '%s\n' GoogleDrive OneDrive Work-NAS; }
 custom_dump() { echo '{"Work-NAS":"sftp"}'; }
 shared_client_remotes() { return 0; }

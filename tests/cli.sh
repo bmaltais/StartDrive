@@ -68,6 +68,57 @@ t_activity_reports_the_uploading_drive() {
   eq "$(jqv '.[1].transfers | length')" 0 "the other drive"
 }
 
+# Polling must not wake the keyring (#18): every rclone run reads the encrypted config and runs the password command. Not in demo
+# mode; rclone, secret-tool and systemctl are stubs on PATH that count their calls, and no real config or keyring is read.
+polling_stubs() { # [secret-tool exit status]: remotes in $HOME/dump.json
+  mkdir -p "$HOME/bin"
+  cat >"$HOME/bin/rclone" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$HOME/rclone.log"
+case "$1 $2" in
+  "config dump") cat "$HOME/dump.json" ;;
+  "config encryption") ;;
+  *) exit 1 ;;
+esac
+STUB
+  cat >"$HOME/bin/secret-tool" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >>"\$HOME/secret-tool.log"
+exit ${1:-0}
+STUB
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$HOME/bin/systemctl"
+  chmod +x "$HOME/bin/"*
+  export PATH="$HOME/bin:$PATH" RCLONE_CONFIG="$HOME/rclone.conf"
+  unset STARTDRIVE_DEMO
+  echo '[x]' >"$RCLONE_CONFIG"
+  echo '{"OneDrive":{"type":"onedrive","token":"SECRET-TOKEN"},"Mine":{"type":"drive","client_id":"c","client_secret":"SECRET-CLIENT"}}' >"$HOME/dump.json"
+}
+calls() { { cat "$HOME/$1.log" 2>/dev/null || true; } | wc -l; } # how often a stub was run
+
+t_polling_reads_the_rclone_config_once_until_it_changes() {
+  polling_stubs
+  for _ in 1 2 3; do cli activity; ok; cli state; ok; done
+  eq "$(jqv '[.drives[] | select(.configured) | .id] | join(" ")')" "onedrive" "connected"
+  eq "$(jqv '.encrypted, .keyring' | paste -sd' ')" "true true" "machine"
+  eq "$(calls rclone)" 2 "rclone runs (encryption check, config dump) for 6 polls"
+  eq "$(calls secret-tool)" 1 "keyring lookups for 6 polls"
+  [[ $(<"$XDG_RUNTIME_DIR/startdrive/config-facts.json") != *SECRET* ]] || fail "a secret was written to the cache"
+
+  # The config file changed (a remote added): the next poll reads it again and sees the new remote.
+  echo '{"OneDrive":{"type":"onedrive"},"Dropbox":{"type":"dropbox"}}' >"$HOME/dump.json"
+  echo '[y]' >>"$RCLONE_CONFIG"
+  cli state; ok
+  eq "$(jqv '[.drives[] | select(.configured) | .id] | join(" ")')" "onedrive dropbox" "connected after the change"
+  eq "$(calls rclone)" 4 "rclone runs after the change"
+}
+
+t_polling_does_not_remember_a_locked_keyring() {
+  polling_stubs 1
+  cli state; ok
+  eq "$(jqv '.keyring')" false "keyring"
+  absent "$XDG_RUNTIME_DIR/startdrive/config-facts.json"
+}
+
 t_about_reports_storage() {
   cli about google; ok; eq "$(jqv '.total')" 15000000000 "total"
   cli about r-Work-NAS; ok; eq "$OUT" '{}' "a backend without a total"

@@ -16,9 +16,7 @@ unit_property() {
 # shared_client_remotes: Google remotes with no client_id of their own. They use
 # rclone's shared Google project, whose API quota every rclone user draws on.
 shared_client_remotes() {
-  have_rclone || return 0
-  rclone config dump 2>/dev/null |
-    jq -r 'to_entries[] | select(.value.type == "drive" and ((.value.client_id // "") == "")) | .key' || true
+  config_facts | jq -r '.remotes | to_entries[] | select(.value.shared) | .key'
 }
 
 drive_state_json() { # <id> <configured: true|false> <shared client id: true|false>
@@ -34,7 +32,10 @@ drive_state_json() { # <id> <configured: true|false> <shared client id: true|fal
 }
 
 cmd_state() {
-  local remotes shared id configured uses_shared rows=() rclone=false encrypted=false keyring=false legacy=false
+  local remotes shared facts id configured uses_shared rows=() rclone=false encrypted keyring legacy=false
+  facts="$(config_facts)"
+  encrypted="$(jq -c .encrypted <<<"$facts")"
+  keyring="$(jq -c .keyring <<<"$facts")"
   remotes="$(list_remotes)"
   shared="$(shared_client_remotes)"
   for id in $(provider_ids); do
@@ -45,8 +46,6 @@ cmd_state() {
     rows+=("$(drive_state_json "$id" "$configured" "$uses_shared")")
   done
   have_rclone && rclone=true
-  config_encrypted && encrypted=true
-  have_secret && keyring=true
   has_legacy_units && legacy=true
   jq -nc --argjson rclone "$rclone" --argjson encrypted "$encrypted" --argjson keyring "$keyring" \
     --argjson legacy "$legacy" --arg root "$MOUNT_ROOT" \
