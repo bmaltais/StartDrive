@@ -6,10 +6,36 @@ have_rclone() { command -v rclone >/dev/null; }
 have_secret() { secret-tool lookup "${SECRET_ATTRS[@]}" >/dev/null 2>&1; }
 config_encrypted() { have_rclone && [[ -f $RCLONE_CONFIG ]] && rclone config encryption check >/dev/null 2>&1; }
 
-list_remotes() {
-  have_rclone || return 0
-  rclone listremotes 2>/dev/null | sed 's/:$//' || true
+# What the panel's polls need to know about the rclone config, as JSON: {stamp, encrypted, keyring, remotes: {name: {type, shared}}}.
+# Reading it costs rclone processes that open the encrypted config and run the password command, which wakes the keyring, so the
+# answer is kept in $FACTS_FILE (in the runtime dir: private, gone at logout) and reused for as long as the config file is the same
+# file (inode, size and modification time, no TTL). Nothing secret is kept: only names, backend types and two flags.
+# It is not kept when anything could not be read (locked keyring, no key, rclone failing), so a bad moment is never remembered.
+config_stamp() { stat -c '%i %s %y' -- "$RCLONE_CONFIG" 2>/dev/null || echo absent; }
+
+config_facts() {
+  local stamp facts remotes cacheable=false encrypted=false keyring=false
+  stamp="$(config_stamp)"
+  if facts="$(jq -c --arg s "$stamp" 'select(.stamp == $s)' "$FACTS_FILE" 2>/dev/null)" && [[ -n $facts ]]; then
+    echo "$facts"
+    return
+  fi
+  have_secret && keyring=true
+  config_encrypted && encrypted=true
+  if have_rclone && remotes="$(rclone config dump 2>/dev/null |
+    jq -ec 'map_values({type, shared: (.type == "drive" and ((.client_id // "") == ""))})' 2>/dev/null)"; then
+    cacheable=$keyring
+  else
+    remotes='{}'
+  fi
+  facts="$(jq -nc --arg stamp "$stamp" --argjson encrypted "$encrypted" --argjson keyring "$keyring" --argjson remotes "$remotes" \
+    '{stamp: $stamp, encrypted: $encrypted, keyring: $keyring, remotes: $remotes}')"
+  # Only when the config did not change while it was read.
+  if [[ $cacheable == true && $(config_stamp) == "$stamp" ]]; then write_file "$FACTS_FILE" 0600 <<<"$facts"; fi
+  echo "$facts"
 }
+
+list_remotes() { config_facts | jq -r '.remotes | keys[]'; }
 is_configured() { list_remotes | grep -qx "$(remote_of "$1")"; }
 
 ensure_rclone() {
@@ -99,7 +125,7 @@ cmd_uninstall() {
     systemctl --user disable --now "$(unit_of "$id")" 2>/dev/null || true
     rm -f -- "$(settings_file "$id")"
   done
-  rm -f -- "$UNIT_DIR/${UNIT_TEMPLATE}.service" "$ENV_FILE"
+  rm -f -- "$UNIT_DIR/${UNIT_TEMPLATE}.service" "$ENV_FILE" "$FACTS_FILE"
   # What the app's own settings put on the machine: the launcher entry, the command-line link (only ours), the preferences.
   launcher_off
   cli_off

@@ -69,6 +69,7 @@ To confirm throttling, run `rclone lsf GoogleDrive: -vv 2>&1 | grep -i ratelimit
 | `~/Cloud/<Remote>` | Mount points (the root is 0700) |
 | `~/.cache/rclone/vfs*/<Remote>` | The cache |
 | `$XDG_RUNTIME_DIR/startdrive/<Remote>/` | The remote-control socket, while mounted |
+| `$XDG_RUNTIME_DIR/startdrive/config-facts.json` | Remote names, backend types and three flags (encrypted, key present, Google remote without its own client id) read from the rclone config, so the panel's polls do not run rclone and wake the keyring every few seconds. No token, secret or password; mode `0600`; reused until the config file changes (inode, size or time), gone at logout, removed by `uninstall` |
 | Keyring item `service=omarchy-cloud-drives key=config-password` | The config key |
 
 ## Demo mode

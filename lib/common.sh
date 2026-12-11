@@ -9,6 +9,7 @@ readonly UNIT_DIR="$CONFIG_HOME/systemd/user"
 readonly ENV_FILE="$CONFIG_HOME/environment.d/60-startdrive.conf"
 readonly CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/rclone"
 readonly RUN_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/startdrive"
+readonly FACTS_FILE="$RUN_DIR/config-facts.json" # lib/system.sh: config_facts
 
 readonly UNIT_TEMPLATE="startdrive@"
 # Names used before the rebrand; setup migrates them (lib/system.sh).
@@ -55,17 +56,8 @@ is_builtin_remote() { # <remote name>
   return 1
 }
 
-# One `rclone config dump` per run: the remote name -> backend type, as JSON.
-CUSTOM_DUMP=""
-custom_dump() {
-  if [[ -z $CUSTOM_DUMP ]]; then
-    if have_rclone; then
-      CUSTOM_DUMP="$(rclone config dump 2>/dev/null | jq -c 'map_values(.type)' 2>/dev/null)" || CUSTOM_DUMP=""
-    fi
-    [[ -n $CUSTOM_DUMP ]] || CUSTOM_DUMP='{}'
-  fi
-  echo "$CUSTOM_DUMP"
-}
+# The remote name -> backend type, as JSON (from config_facts, lib/system.sh).
+custom_dump() { config_facts | jq -c '.remotes | map_values(.type)'; }
 
 custom_remotes() {
   custom_dump | jq -r 'keys[]' | while read -r remote; do
